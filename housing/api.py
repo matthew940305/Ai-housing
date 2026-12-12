@@ -1,11 +1,13 @@
 """薄 HTTP 層，全部規則交給 HousingService。"""
 import json
 import os
+from pathlib import Path
 
 from fastapi import Body, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException
 
 from .errors import HousingError, invalid, issue
@@ -66,6 +68,8 @@ def create_app(db_path=None, cors_origins=None):
     app = FastAPI(title="中興 AI 租屋資訊助手", version="1.0.0",
                   description="接收 Blue JSON、預覽及儲存。詳細契約見 FRONTEND_HANDOFF.md。")
     app.state.service = service
+    frontend_dir = Path(__file__).resolve().parents[1] / "frontend"
+    app.mount("/assets", StaticFiles(directory=frontend_dir), name="frontend-assets")
     origins = cors_origins if cors_origins is not None else [x.strip() for x in os.getenv("HOUSING_CORS_ORIGINS", "").split(",") if x.strip()]
     app.add_middleware(BodyLimitMiddleware)
     app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=False,
@@ -90,6 +94,10 @@ def create_app(db_path=None, cors_origins=None):
     def health():
         return service.health()
 
+    @app.get("/", include_in_schema=False)
+    def frontend():
+        return FileResponse(frontend_dir / "index.html", headers={"Cache-Control": "no-cache"})
+
     @app.post("/imports/preview")
     def preview(payload=Body(...)):
         return service.preview(payload)
@@ -101,12 +109,16 @@ def create_app(db_path=None, cors_origins=None):
     @app.get("/properties")
     def properties(request: Request):
         q = request.query_params
-        if set(q) - {"min_rent", "max_rent", "include_unknown", "reviewed", "sort"}:
+        if set(q) - {"min_rent", "max_rent", "include_unknown", "reviewed", "sort", "q", "room_type",
+                     "rent_subsidy", "pets", "cooking", "amenities"}:
             raise invalid(None, "不支援的篩選參數。")
         items = service.list_properties(min_rent=query_number(q.get("min_rent"), "min_rent"),
                                         max_rent=query_number(q.get("max_rent"), "max_rent"),
                                         include_unknown=query_bool(q.get("include_unknown"), "include_unknown", False),
-                                        reviewed=query_bool(q.get("reviewed"), "reviewed"), sort=q.get("sort", "rent_asc"))
+                                        reviewed=query_bool(q.get("reviewed"), "reviewed"), sort=q.get("sort", "rent_asc"),
+                                        q=q.get("q"), room_type=q.get("room_type"),
+                                        rent_subsidy=q.get("rent_subsidy"), pets=q.get("pets"), cooking=q.get("cooking"),
+                                        amenities=q.getlist("amenities"))
         return {"count": len(items), "properties": items}
 
     @app.get("/properties/export")

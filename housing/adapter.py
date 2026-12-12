@@ -6,6 +6,7 @@ import re
 
 from .domain import FIELDS, MAX_RAW_TEXT, current_warnings, normalize_fields, parse_rent, rent_number, valid_source
 from .errors import HousingError, invalid, issue
+from .features import STATES, property_features
 
 MAX_JSON_CHARS = 1_048_576
 MAX_BATCH = 100
@@ -107,8 +108,8 @@ def normalize_import(payload, *, commit=False):
             items.append({"index": index, "property": None, "errors": [issue("INVALID_RECORD", None, "每筆至少需要一個契約欄位。", index)], "warnings": []})
             continue
         edit = {} if edit is None else edit
-        if not isinstance(edit, dict) or set(edit) - {"fields", "rent_monthly", "reviewed"}:
-            errors.append(issue("INVALID_EDIT", "edits", "只允許 fields、rent_monthly 與 reviewed；不能修改原始 AI 資料。", index))
+        if not isinstance(edit, dict) or set(edit) - {"fields", "rent_monthly", "reviewed", "rent_subsidy"}:
+            errors.append(issue("INVALID_EDIT", "edits", "只允許 fields、rent_monthly、reviewed 與 rent_subsidy。", index))
             edit = {}
         field_edits = edit.get("fields", {})
         if not isinstance(field_edits, dict) or set(field_edits) - set(FIELDS):
@@ -153,6 +154,12 @@ def normalize_import(payload, *, commit=False):
                 "raw_text": raw_text, "source_metadata": copy.deepcopy(meta),
                 "reviewed": edit.get("reviewed") is True, "rent_monthly": rent, "rent_monthly_source": source,
                 "import_warnings": copy.deepcopy(warnings)}
+        subsidy = edit.get("rent_subsidy")
+        if subsidy in STATES:
+            prop["rent_subsidy"] = subsidy
+        elif subsidy is not None:
+            errors.append(issue("INVALID_VALUE", "rent_subsidy", "只接受 yes、no、unknown 或 null。", index))
+        prop["features"] = property_features(prop)
         if not errors:
             warnings += current_warnings(fields, raw_text, rent, source, index)
         prop["warnings"] = warnings

@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>興租顧 AI · 中興租屋資訊助手</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script type="module" src="/assets/app.mjs"></script>
+</head>
+<body>
+  <header class="header">
+    <div class="header-inner">
+      <a class="brand" href="/" aria-label="興租顧 AI 首頁">
+        <span class="brand-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7 9 7M5 9v12h14V9M10 21v-7h4v7"/></svg></span>
+        <span><strong>興租顧 AI</strong><small>中興 AI 租屋資訊助手</small></span>
+      </a>
+      <span id="connection" class="status" role="status">正在連線…</span>
+    </div>
+    <nav class="tabs" aria-label="主要功能">
+      <button id="tab-list" class="tab active" type="button" aria-current="page">房源清單 <span id="total-count" class="count">0</span></button>
+      <button id="tab-import" class="tab" type="button">匯入房源</button>
+    </nav>
+  </header>
+
+  <main class="page">
+    <div id="notice" class="notice" role="status" hidden></div>
+    <section id="page-list" aria-labelledby="list-heading">
+      <div class="page-heading listing-hero">
+        <div><p class="eyebrow">中興租屋探索</p><h1 id="list-heading">找到適合你的房源</h1><p class="muted">依預算與生活需求篩選，把喜歡的房源收藏起來。</p></div>
+        <div class="actions"><button id="refresh-list" class="button secondary" type="button">重新整理</button><button id="open-import" class="button primary" type="button">＋ 匯入房源</button></div>
+        <dl class="hero-stats">
+          <div><dt>全部房源</dt><dd id="hero-total">—</dd></div>
+          <div><dt>可申請租補</dt><dd id="hero-subsidy">—</dd></div>
+          <div><dt>我的收藏</dt><dd id="hero-favorites">0</dd></div>
+        </dl>
+      </div>
+
+      <form id="filters" class="panel filters" aria-label="房源篩選">
+        <div class="filter-heading"><h2>篩選房源</h2><label class="check favorite-filter"><input id="filter-favorites" type="checkbox">只看收藏</label></div>
+        <div class="filter-grid">
+        <label class="search-label">關鍵字<input name="q" id="filter-q" type="search" maxlength="200" placeholder="搜尋地址、設備、房型…"></label>
+        <label>最低月租<input name="min_rent" id="filter-min" type="number" min="0" max="1000000000" step="any" placeholder="不限"></label>
+        <label>最高月租<input name="max_rent" id="filter-max" type="number" min="0" max="1000000000" step="any" placeholder="不限"></label>
+        <label>房型<select name="room_type" id="filter-room"><option value="">全部房型</option></select></label>
+        <label>核對狀態<select name="reviewed" id="filter-reviewed"><option value="">全部狀態</option><option value="true">已核對</option><option value="false">尚未核對</option></select></label>
+        <label>排序<select name="sort" id="filter-sort"><option value="rent_asc">月租：低到高</option><option value="rent_desc">月租：高到低</option></select></label>
+        </div>
+        <fieldset class="feature-filters">
+          <legend>生活條件</legend>
+          <div class="feature-grid">
+            <label>租金補貼<select name="rent_subsidy"><option value="">不限</option><option value="yes">可申請</option><option value="no">不可申請</option><option value="unknown">待確認</option></select></label>
+            <label>養寵物<select name="pets"><option value="">不限</option><option value="yes">可養</option><option value="no">不可養</option><option value="unknown">待確認</option></select></label>
+            <label>開伙<select name="cooking"><option value="">不限</option><option value="yes">可開伙</option><option value="no">不可開伙</option><option value="unknown">待確認</option></select></label>
+          </div>
+        </fieldset>
+        <fieldset class="feature-filters">
+          <legend>設備與空間</legend>
+          <p class="amenity-hint">可複選，房源須符合所有已勾選的項目。</p>
+          <div class="amenity-options">
+            <label class="check amenity-option"><input name="amenities" type="checkbox" value="balcony">陽台</label>
+            <label class="check amenity-option"><input name="amenities" type="checkbox" value="internet">網路</label>
+            <label class="check amenity-option"><input name="amenities" type="checkbox" value="water_dispenser">飲水機</label>
+            <label class="check amenity-option"><input name="amenities" type="checkbox" value="private_washer">獨立洗衣機</label>
+            <label class="check amenity-option"><input name="amenities" type="checkbox" value="air_conditioner">冷氣</label>
+            <label class="check amenity-option"><input name="amenities" type="checkbox" value="refrigerator">冰箱</label>
+            <label class="check amenity-option"><input name="amenities" type="checkbox" value="elevator">電梯</label>
+            <label class="check amenity-option"><input name="amenities" type="checkbox" value="motorcycle_parking">機車位</label>
+            <label class="check amenity-option"><input name="amenities" type="checkbox" value="car_parking">汽車位</label>
+          </div>
+        </fieldset>
+        <div class="filter-footer"><label class="check"><input id="filter-unknown" name="include_unknown" type="checkbox">價格篩選時，也包含月租待確認的房源</label><div class="actions"><button id="reset-filters" class="button quiet" type="button">清除條件</button><button class="button primary" type="submit">套用篩選</button></div></div>
+      </form>
+
+      <div class="result-bar"><p id="results-label" class="muted" aria-live="polite">正在讀取房源…</p><button id="compare-button" class="button secondary" type="button" disabled>比較已勾選房源（0）</button></div>
+      <div id="list-error" class="notice error" role="alert" hidden></div>
+      <div id="empty-state" class="panel empty" hidden><span aria-hidden="true">⌂</span><h2 id="empty-heading">還沒有保存的房源</h2><p id="empty-message">從「匯入房源」貼上 Blue 產生的 JSON，確認後就會出現在這裡。</p><button id="empty-import" class="button primary" type="button">開始匯入</button></div>
+      <div id="property-grid" class="property-grid" aria-label="房源列表"></div>
+      <section id="comparison" class="panel comparison" aria-labelledby="compare-heading" hidden><div class="result-bar"><h2 id="compare-heading">房源比較</h2><button id="close-comparison" class="button quiet" type="button">收起比較</button></div><div id="comparison-table" class="table-scroll"></div></section>
+    </section>
+
+    <section id="page-import" aria-labelledby="import-heading" hidden>
+      <div class="page-heading"><div><p class="eyebrow">先檢查，再保存</p><h1 id="import-heading">匯入房源</h1><p class="muted">貼上 AI JSON → 檢查及修改欄位 → 確認存進資料庫。</p></div><button id="back-list" class="button secondary" type="button">返回房源清單</button></div>
+      <div class="import-layout">
+        <section class="panel input-panel" aria-labelledby="input-heading">
+          <div class="result-bar"><h2 id="input-heading"><span class="step">1</span> 貼上原文與 JSON</h2><button id="load-sample" class="button quiet" type="button">填入虛構範例</button></div>
+          <p class="helper">此處接收 Blue 已產生的 JSON，不會自動呼叫 AI。支援單筆、多筆陣列及允許的包裝格式。</p>
+          <label for="raw-text">原始租屋文章 <span class="optional">選填</span></label>
+          <textarea id="raw-text" rows="6" maxlength="20000" placeholder="貼上複製的租屋文章，方便核對 AI 內容。多筆匯入請在預覽中逐筆填寫對應原文。"></textarea>
+          <div class="result-bar"><label for="ai-json">Blue 產生的 JSON</label><label class="file-button" for="json-file">選擇 JSON 檔<input id="json-file" type="file" accept=".json,.txt,application/json,text/plain"></label></div>
+          <textarea id="ai-json" class="json-input" rows="12" maxlength="1048576" spellcheck="false" placeholder='例如：[{"租金":"8000元/月","房型":"套房","設備":["冷氣"]}]'></textarea>
+          <button id="preview-button" class="button primary full" type="button">預覽資料</button>
+          <p class="helper">預覽不會存檔。AI 原始 JSON 會保留，修改值將另外保存。</p>
+        </section>
+
+        <section class="panel review-panel" aria-labelledby="review-heading">
+          <div class="result-bar"><h2 id="review-heading"><span class="step">2</span> 檢查與修改</h2><span id="preview-status" class="status">尚未預覽</span></div>
+          <div id="import-error" class="notice error" role="alert" hidden></div>
+          <p id="review-placeholder" class="placeholder">左側貼上 JSON 並按「預覽資料」，這裡就會出現可修改的房源欄位。</p>
+          <p id="batch-note" class="notice" hidden></p>
+          <div id="drafts"></div>
+          <div id="review-actions" class="review-actions" hidden>
+            <button id="revalidate-button" class="button secondary full" type="button">重新檢查修改</button>
+            <label class="check confirm"><input id="confirm-import" type="checkbox">我已核對這批房源的欄位與提醒，確認要保存</label>
+            <button id="commit-button" class="button primary full" type="button" disabled>確認並儲存</button>
+            <p class="helper">只有按下「確認並儲存」才會寫入資料庫。</p>
+          </div>
+        </section>
+      </div>
+    </section>
+    <footer class="footer">課程專題 · AI 整理結果仍需人工核對 · 未揭露與待確認內容會保留</footer>
+  </main>
+</body>
+</html>

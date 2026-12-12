@@ -9,6 +9,7 @@ from uuid import uuid4
 from .adapter import normalize_import
 from .domain import FIELDS, MAX_RAW_TEXT, current_warnings, normalize_fields, parse_rent, rent_number, valid_source
 from .errors import HousingError, invalid, issue
+from .features import AMENITY_NAMES, property_features, validate_state
 from .storage import SQLiteStore, dumps
 
 
@@ -16,9 +17,10 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
-def annotate_duplicates(targets, all_properties):
-    """疑似重複只作即時計算提示，不合併，也不影響 reviewed。"""
+def annotate_properties(targets, all_properties):
+    """補上即時計算的生活條件與疑似重複提醒。"""
     for prop in targets:
+        prop["features"] = property_features(prop)
         prop["warnings"] = [w for w in prop["warnings"] if w["code"] != "POSSIBLE_DUPLICATE"]
         url = prop["fields"].get("來源網址", "")
         if valid_source(url) and any(other is not prop and other.get("id") != prop.get("id", object())
@@ -41,7 +43,7 @@ class HousingService:
         with self.store.connection() as conn:
             existing = self.store.all(conn)
         incoming = [i["property"] for i in result["items"] if not i["errors"]]
-        annotate_duplicates(incoming, existing + incoming)
+        annotate_properties(incoming, existing + incoming)
         for item in result["items"]:
             if item["property"]:
                 item["warnings"] = item["property"]["warnings"]
@@ -70,6 +72,7 @@ class HousingService:
                 props = []
                 for item in result["items"]:
                     prop = copy.deepcopy(item["property"])
+                    prop.pop("features", None)
                     stamp = now()
                     prop.update(id=str(uuid4()), created_at=stamp, updated_at=stamp)
                     self.store.insert(conn, prop)
@@ -77,7 +80,7 @@ class HousingService:
                 conn.execute("INSERT INTO import_requests VALUES (?, ?, ?, ?)",
                              (payload["request_id"], fingerprint, dumps([p["id"] for p in props]), dumps(result["wrapper_metadata"])))
                 replayed = False
-            annotate_duplicates(props, self.store.all(conn))
+            annotate_properties(props, self.store.all(conn))
         return {"request_id": payload["request_id"], "replayed": replayed, "count": len(props),
                 "properties": props, "wrapper_metadata": result["wrapper_metadata"]}
 
@@ -90,7 +93,20 @@ class HousingService:
         return self.commit({"request_id": request_id, "json_text": json_text,
                             "metadata": [{"raw_text": raw_text, "source_url": source_url}]})["properties"][0]
 
-    def list_properties(self, *, min_rent=None, max_rent=None, include_unknown=False, reviewed=None, sort="rent_asc"):
+    def list_properties(self, *, min_rent=None, max_rent=None, include_unknown=False, reviewed=None,
+                        sort="rent_asc", q=None, room_type=None, rent_subsidy=None, pets=None, cooking=None,
+                        amenities=()):
+        if not isinstance(amenities, (tuple, list)) or any(
+            not isinstance(key, str) or key not in AMENITY_NAMES for key in amenities
+        ):
+            raise invalid("amenities", "請使用支援的設備選項。")
+        required_amenities = set(amenities)
+        feature_filters = {key: validate_state(value, key) for key, value in
+                           (("rent_subsidy", rent_subsidy), ("pets", pets), ("cooking", cooking))
+                           if value is not None}
+        for field, value in (("q", q), ("room_type", room_type)):
+            if value is not None and (not isinstance(value, str) or len(value) > 200):
+                raise invalid(field, "需要最多 200 字元的文字。")
         if min_rent is not None:
             rent_number(min_rent, "min_rent")
         if max_rent is not None:
@@ -103,9 +119,22 @@ class HousingService:
             raise invalid("sort", "只允許 rent_asc 或 rent_desc。")
         with self.store.connection() as conn:
             all_props = self.store.all(conn)
-        annotate_duplicates(all_props, all_props)
+        annotate_properties(all_props, all_props)
         result = []
         for prop in all_props:
+            if any(prop["features"][key] != value for key, value in feature_filters.items()):
+                continue
+            if required_amenities and not required_amenities.issubset(prop["features"]["amenities"]):
+                continue
+            if room_type and prop["fields"]["房型"].strip() != room_type.strip():
+                continue
+            if q and q.strip():
+                values = [v if isinstance(v, str) else "、".join(v) for v in prop["fields"].values()]
+                title = prop["extra_fields"].get("title")
+                if isinstance(title, str):
+                    values.append(title)
+                if q.strip().casefold() not in "\n".join(values).casefold():
+                    continue
             rent = prop["rent_monthly"]
             if reviewed is not None and prop["reviewed"] != reviewed:
                 continue
@@ -122,7 +151,7 @@ class HousingService:
     def get_property(self, property_id):
         with self.store.connection() as conn:
             prop = self.store.get(conn, property_id)
-            return annotate_duplicates([prop], self.store.all(conn))[0]
+            return annotate_properties([prop], self.store.all(conn))[0]
 
     def export_properties(self, *, reviewed_only=False):
         if type(reviewed_only) is not bool:
@@ -133,13 +162,18 @@ class HousingService:
     def update_property(self, property_id, patch):
         if not isinstance(patch, dict) or not patch:
             raise invalid(None, "PATCH 需要非空物件。")
-        if set(patch) - {"fields", "raw_text", "rent_monthly", "reviewed"}:
-            raise invalid(None, "只允許 fields、raw_text、rent_monthly、reviewed；系統欄位不可修改。")
+        if set(patch) - {"fields", "raw_text", "rent_monthly", "reviewed", "rent_subsidy"}:
+            raise invalid(None, "只允許 fields、raw_text、rent_monthly、reviewed、rent_subsidy。")
         if "reviewed" in patch and type(patch["reviewed"]) is not bool:
             raise invalid("reviewed", "需要 true 或 false。")
         with self.store.connection(write=True) as conn:
             prop = self.store.get(conn, property_id)
             before = copy.deepcopy(prop)
+            if "rent_subsidy" in patch:
+                if patch["rent_subsidy"] is None:
+                    prop.pop("rent_subsidy", None)
+                else:
+                    prop["rent_subsidy"] = validate_state(patch["rent_subsidy"], "rent_subsidy")
             if "fields" in patch:
                 edits = patch["fields"]
                 if not isinstance(edits, dict) or set(edits) - set(FIELDS):
@@ -161,13 +195,15 @@ class HousingService:
             elif prop["rent_monthly_source"] != "manual":
                 prop["rent_monthly"] = parsed
                 prop["rent_monthly_source"] = "safe_parse" if parsed is not None else "unknown"
-            changed = any(prop[k] != before[k] for k in ("fields", "raw_text", "rent_monthly", "rent_monthly_source"))
+            changed = any(prop.get(k) != before.get(k) for k in
+                          ("fields", "raw_text", "rent_monthly", "rent_monthly_source", "rent_subsidy"))
             if changed and patch.get("reviewed") is True:
                 raise invalid("reviewed", "先保存修改（reviewed 將為 false），再獨立送出 reviewed: true 明確確認。")
             prop["reviewed"] = False if changed else patch.get("reviewed", prop["reviewed"])
             if prop != before:
                 prop["updated_at"] = now()
                 prop["warnings"] = current_warnings(prop["fields"], prop["raw_text"], prop["rent_monthly"], prop["rent_monthly_source"])
+                prop.pop("features", None)
                 self.store.update(conn, prop)
-            annotate_duplicates([prop], self.store.all(conn))
+            annotate_properties([prop], self.store.all(conn))
             return prop

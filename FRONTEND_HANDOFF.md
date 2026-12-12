@@ -1,5 +1,11 @@
 # 前端交接：中興 AI 租屋資訊助手
 
+2026-11-09 加入生活條件。列表接受 `rent_subsidy`、`pets`、`cooking` 三個選用 query，各為 `yes`、`no` 或 `unknown`，可與價格及房型組合。房源回應的 `features` 提供這三項判讀結果，涵蓋既有資料。租補從明確的額外欄位（如「租補」、「租金補貼」）或「其他」內獨立句子判讀，未揭露、附條件或矛盾資訊為 `unknown`。
+
+匯入的 `edits[i].rent_subsidy` 及 `PATCH /properties/{id}` 的 `rent_subsidy` 接受相同三個值作為人工補註；`null` 使用自動判讀。人工補註存在時回應會包含頂層 `rent_subsidy`。原始 AI 欄位與 18 欄契約仍可照原規格使用。收藏由內建前端保存在瀏覽器。
+
+2026-11-03 已加入內建使用者畫面：啟動同一個 Uvicorn 後，開啟 `/` 即可操作。靜態資源位於 `frontend/`，使用相同 origin 呼叫既有 API。房源列表另支援 `q`（最多 200 字元，搜尋目前欄位及額外 title）與 `room_type`（最多 200 字元，房型完全比對）。這兩個 query 可與原本價格、核對狀態與排序一起使用。操作見 USER_GUIDE.md。
+
 第一次串接請先使用 [FRONTEND_QUICKSTART.md](FRONTEND_QUICKSTART.md)，有可直接複製的操作順序與 JavaScript 小工具。本文件保留完整欄位規格，遇到細節再查即可。
 
 ## 先接起來的流程

@@ -1,4 +1,6 @@
 .venv/
+.tools/
+.runtime/
 __pycache__/
 .pytest_cache/
 data/
